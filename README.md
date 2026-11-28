@@ -46,22 +46,22 @@ Safe by default. Every run generates an isolated `zzz_TEST_` contact with a non-
 
 ```mermaid
 flowchart TD
-    T1[Daily Schedule Trigger] --> NC[Normalize Canary Config]
-    T2[Manual Trigger] --> NC
-    T3[Webhook Trigger] --> NC
-    NC --> CC[Create Canary Contact<br/>POST /crm/v3/objects/contacts]
-    CC --> WP[Wait Poll Interval]
-    WP --> PC[Poll Canary Contact<br/>GET /crm/v3/objects/contacts/{id}]
-    WP --> GT[Get Associated Task IDs<br/>GET /crm/v4/objects/contacts/{id}/associations/tasks]
-    GT --> ET[Extract Task IDs]
-    ET --> PT[Poll Canary Tasks<br/>GET /crm/v3/objects/tasks/{taskId}]
-    PC --> EH[Evaluate Health & Build Cleanup]
+    T1["Daily Schedule Trigger"] --> NC["Normalize Canary Config"]
+    T2["Manual Trigger"] --> NC
+    T3["Webhook Trigger"] --> NC
+    NC --> CC["Create Canary Contact: POST /crm/v3/objects/contacts"]
+    CC --> WP["Wait Poll Interval"]
+    WP --> PC["Poll Canary Contact: GET /crm/v3/objects/contacts/{id}"]
+    WP --> GT["Get Associated Task IDs: GET /crm/v4/objects/contacts/{id}/associations/tasks"]
+    GT --> ET["Extract Task IDs"]
+    ET --> PT["Poll Canary Tasks: GET /crm/v3/objects/tasks/{taskId}"]
+    PC --> EH["Evaluate Health & Build Cleanup"]
     PT --> EH
-    EH --> EC[Explode Cleanup Actions]
-    EC --> SC[Split Cleanup Batches<br/>batchSize: 1]
-    SC --> PR[Purge Canary Record<br/>DELETE]
+    EH --> EC["Explode Cleanup Actions"]
+    EC --> SC["Split Cleanup Batches"]
+    SC --> PR["Purge Canary Record: DELETE"]
     PR --> SC
-    SC --> FR[Final Canary Health Output]
+    SC --> FR["Final Canary Health Output"]
 ```
 
 The workflow in `workflow.json` contains **16 nodes** (3 sticky notes, 3 triggers, 4 Code nodes, 1 Wait node, 1 SplitInBatches node, and 4 HTTP Request nodes) using core n8n nodes and `hubspotAppToken` authentication (`YOUR_HUBSPOT_CREDENTIAL`):
