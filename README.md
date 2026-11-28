@@ -44,6 +44,8 @@ Safe by default. Every run generates an isolated `zzz_TEST_` contact with a non-
 
 ## Architecture & Node Breakdown
 
+![Workflow Overview](assets/workflow-overview.png)
+
 ```mermaid
 flowchart TD
     T1["Daily Schedule Trigger"] --> NC["Normalize Canary Config"]
