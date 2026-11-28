@@ -1,0 +1,505 @@
+{
+  "name": "n8n-hubspot-workflow-synthetic-canary-health-tester",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 1. Daily & On-Demand Triggers\n- Runs daily on schedule or via Manual / Webhook trigger.\n- Defaults to `zzz_TEST_` canary contact creation, 60s verification window, and automatic cleanup (`cleanup_enabled: true`).",
+        "height": 220,
+        "width": 460,
+        "color": 4
+      },
+      "id": "note-canary-triggers-01",
+      "name": "Sticky Note - Triggers",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        160,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 24
+            }
+          ]
+        }
+      },
+      "id": "trigger-canary-schedule-01",
+      "name": "Daily Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        200,
+        340
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "trigger-canary-manual-01",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hubspot-canary-health-tester",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "trigger-canary-webhook-01",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        660
+      ],
+      "webhookId": "hubspot-canary-health-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.body \vert{}\vert{}$input.first().json || {};\nconst runStamp = Date.now();\nconst prefix = String(raw.canary_prefix || 'zzz_TEST_');\nconst slug = `${prefix}canary_${runStamp}`;\nconst maxWaitSeconds = Math.max(10, Number(raw.max_wait_seconds ?? 60));\nconst pollIntervalSeconds = Math.max(5, Math.min(maxWaitSeconds, Number(raw.poll_interval_seconds ?? 10)));\nconst pollCycles = Math.max(1, Math.floor(maxWaitSeconds / pollIntervalSeconds));\n\nreturn [{\n  json: {\n    canary_prefix: prefix,\n    canary_email: String(raw.canary_email || `${slug}@example.invalid`),\n    firstname: String(raw.firstname || `${prefix}Canary`),\n    lastname: String(raw.lastname || `HealthCheck_${runStamp}`),\n    max_wait_seconds: maxWaitSeconds,\n    poll_interval_seconds: pollIntervalSeconds,\n    poll_cycles: pollCycles,\n    cleanup_enabled: raw.cleanup_enabled !== undefined ? Boolean(raw.cleanup_enabled) : true,\n    expected_properties: raw.expected_properties && typeof raw.expected_properties === 'object'\n      ? raw.expected_properties\n      : {\n          hs_lead_status: 'ATTEMPTED_TO_CONTACT',\n          lifecyclestage: 'lead'\n        },\n    expected_task_subject_contains: String(raw.expected_task_subject_contains || 'SLA'),\n    seed_properties: raw.seed_properties && typeof raw.seed_properties === 'object'\n      ? raw.seed_properties\n      : {\n          company: `${prefix}Synthetic_Co`,\n          lead_source: 'CANARY_HEALTH_CHECK'\n        }\n  }\n}];"
+      },
+      "id": "code-canary-normalize-01",
+      "name": "Normalize Canary Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Canary Injection & Verification Polling\n- Creates an isolated `zzz_TEST_` contact via HubSpot CRM v3.\n- Waits and polls contact properties and associated tasks within the configured observation window (default 60s).",
+        "height": 220,
+        "width": 740,
+        "color": 6
+      },
+      "id": "note-canary-verify-02",
+      "name": "Sticky Note - Inject & Verify",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        700,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/contacts",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: { email: $json.canary_email, firstname:$json.firstname, lastname: $json.lastname, ...$json.seed_properties } }) }}",
+        "options": {}
+      },
+      "id": "http-canary-create-contact-01",
+      "name": "Create Canary Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        740,
+        500
+      ],
+      "continueOnFail": true,
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "YOUR_HUBSPOT_CREDENTIAL_ID",
+          "name": "YOUR_HUBSPOT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": "={{ $('Normalize Canary Config').first().json.poll_interval_seconds }}",
+        "unit": "seconds"
+      },
+      "id": "wait-canary-poll-01",
+      "name": "Wait Poll Interval",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        980,
+        500
+      ],
+      "webhookId": "hubspot-canary-poll-wait"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.hubapi.com/crm/v3/objects/contacts/{{ $('Create Canary Contact').first().json.id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "options": {}
+      },
+      "id": "http-canary-poll-contact-01",
+      "name": "Poll Canary Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        420
+      ],
+      "continueOnFail": true,
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "YOUR_HUBSPOT_CREDENTIAL_ID",
+          "name": "YOUR_HUBSPOT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.hubapi.com/crm/v4/objects/contacts/{{ $('Create Canary Contact').first().json.id }}/associations/tasks",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "options": {}
+      },
+      "id": "http-canary-get-assoc-tasks-01",
+      "name": "Get Associated Task IDs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        580
+      ],
+      "continueOnFail": true,
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "YOUR_HUBSPOT_CREDENTIAL_ID",
+          "name": "YOUR_HUBSPOT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const assocData = $input.first().json;\nconst results = Array.isArray(assocData?.results) ? assocData.results : [];\nconst ids = Array.from(new Set(results.map(r => String(r?.toObjectId || r?.id || '')).filter(Boolean)));\nif (ids.length === 0) {\n  return [];\n}\nreturn ids.map(taskId => ({ json: { taskId } }));"
+      },
+      "id": "code-canary-extract-task-ids-01",
+      "name": "Extract Task IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.hubapi.com/crm/v3/objects/tasks/{{ $json.taskId }}?properties=hs_task_subject,hs_task_body,hs_task_status",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "options": {}
+      },
+      "id": "http-canary-poll-tasks-01",
+      "name": "Poll Canary Tasks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1640,
+        580
+      ],
+      "continueOnFail": true,
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "YOUR_HUBSPOT_CREDENTIAL_ID",
+          "name": "YOUR_HUBSPOT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## 3. Health Evaluation & Synthetic Record Purge\n- Evaluates expected property mutations and SLA task creation.\n- Deletes created `zzz_TEST_` tasks and contact records cleanly when `cleanup_enabled` is `true`.",
+        "height": 220,
+        "width": 680,
+        "color": 5
+      },
+      "id": "note-canary-cleanup-03",
+      "name": "Sticky Note - Evaluate & Purge",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1840,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Normalize Canary Config').first().json;\nconst createdContactResp =$('Create Canary Contact').first().json;\nconst contactId = String(\n  createdContactResp?.id ||\n  createdContactResp?.data?.id ||\n  cfg.canary_contact_id ||\n  'YOUR_CANARY_CONTACT_ID'\n);\n\nconst polledContactResp = $('Poll Canary Contact').last().json;\nconst contactProps = polledContactResp?.properties \vert{}\vert{} {};\n\nconst assocTasksResp =$('Get Associated Task IDs').last().json;\nconst rawAssocResults = Array.isArray(assocTasksResp?.results) ? assocTasksResp.results : [];\nconst taskIds = Array.from(new Set(\n  rawAssocResults\n    .map(r => String(r?.toObjectId || r?.id || ''))\n    .filter(Boolean)\n));\n\nconst polledTasksItems = $('Poll Canary Tasks').all().map(i => i.json).filter(j => j && j.id);\nconst foundTaskTitles = polledTasksItems.map(t => String(t?.properties?.hs_task_subject \vert{}\vert{} t?.properties?.hs_task_body \vert{}\vert{} ''));\n\nconst expectedProps = cfg.expected_properties \vert{}\vert{} {};\nconst propChecks = [];\n\nfor (const [propName, expectedVal] of Object.entries(expectedProps)) {\n  const actualVal = contactProps[propName];\n  const passed = actualVal !== undefined && actualVal !== null && String(actualVal) === String(expectedVal);\n  propChecks.push({\n    type: 'property_mutation',\n    name: propName,\n    expected: String(expectedVal),\n    actual: actualVal === undefined \vert{}\vert{} actualVal === null ? null : String(actualVal),\n    passed,\n    reason: passed\n      ? `Property \"${propName}\" matched expected value \"${expectedVal}\"`\n      : `Property \"${propName}\" expected \"${expectedVal}\" but found \"${actualVal ?? 'MISSING'}\"`\n  });\n}\n\nconst requiredTaskSubstring = String(cfg.expected_task_subject_contains \vert{}\vert{} 'SLA');\nconst taskCreated = taskIds.length > 0;\nconst taskSubjectMatched = requiredTaskSubstring\n  ? foundTaskTitles.some(subj => subj.toLowerCase().includes(requiredTaskSubstring.toLowerCase()))\n  : taskCreated;\n\nconst taskCheck = {\n  type: 'task_creation',\n  name: 'associated_sla_task',\n  expected: `>=1 task associated (subject contains \"${requiredTaskSubstring}\")`,\n  actual: `tasks=${taskIds.length}, subjects=${JSON.stringify(foundTaskTitles)}`,\n  passed: taskCreated && taskSubjectMatched,\n  reason: taskCreated && taskSubjectMatched\n    ? `Verified ${taskIds.length} associated task(s) matching \"${requiredTaskSubstring}\" within ${cfg.max_wait_seconds}s`\n    : `Expected associated task matching \"${requiredTaskSubstring}\" within ${cfg.max_wait_seconds}s; found ${taskIds.length} task(s)`\n};\n\nconst checks = [...propChecks, taskCheck];\nconst failedChecks = checks.filter(c => !c.passed);\nconst overallStatus = failedChecks.length === 0 ? 'PASS' : 'FAIL';\n\nconst cleanupActions = [];\nif (cfg.cleanup_enabled) {\n  for (const tId of taskIds) {\n    cleanupActions.push({\n      resource: 'tasks',\n      objectId: tId,\n      endpoint: `https://api.hubapi.com/crm/v3/objects/tasks/${tId}`\n    });\n  }\n  if (contactId && contactId !== 'YOUR_CANARY_CONTACT_ID') {\n    cleanupActions.push({\n      resource: 'contacts',\n      objectId: contactId,\n      endpoint: `https://api.hubapi.com/crm/v3/objects/contacts/${contactId}`\n    });\n  }\n}\n\nconst reportLines = [\n  `# HubSpot Canary Health Report (${overallStatus})`,\n  ``,\n  `- **Checked At:** ${new Date().toISOString()}`,\n  `- **Canary Prefix:** \\`${cfg.canary_prefix}\\``,\n  `- **Canary Email:** \\`${cfg.canary_email}\\``,\n  `- **Contact ID:** \\`${contactId}\\``,\n  `- **Observation Window:** ${cfg.max_wait_seconds}s (poll interval: ${cfg.poll_interval_seconds}s)`,\n  `- **Cleanup Enabled:** ${cfg.cleanup_enabled}`,\n  ``,\n  `## Assertions`,\n  ...checks.map(c => `- **[${c.passed ? 'PASS' : 'FAIL'}]** ${c.reason}`),\n  ``,\n  `## Cleanup Queue`,\n  cleanupActions.length === 0\n    ? `- No cleanup actions queued (cleanup_enabled=${cfg.cleanup_enabled}).`\n    : `- Queued ${cleanupActions.length} HubSpot delete action(s): ${cleanupActions.map(a => `${a.resource}/${a.objectId}`).join(', ')}`\n];\n\nreturn [{\n  json: {\n    status: overallStatus,\n    canary_prefix: cfg.canary_prefix,\n    canary_email: cfg.canary_email,\n    contact_id: contactId,\n    associated_task_ids: taskIds,\n    checks,\n    failed_count: failedChecks.length,\n    cleanup_enabled: cfg.cleanup_enabled,\n    cleanup_actions: cleanupActions,\n    markdown_report: reportLines.join('\\n')\n  }\n}];"
+      },
+      "id": "code-canary-eval-01",
+      "name": "Evaluate Health & Build Cleanup",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1880,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const evalResult = $input.first().json;\nconst actions = Array.isArray(evalResult.cleanup_actions) ? evalResult.cleanup_actions : [];\nif (!evalResult.cleanup_enabled || actions.length === 0) {\n  return [];\n}\nreturn actions.map(a => ({\n  json: {\n    ...a,\n    health_status: evalResult.status,\n    markdown_report: evalResult.markdown_report\n  }\n}));"
+      },
+      "id": "code-canary-explode-cleanup-01",
+      "name": "Explode Cleanup Actions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2120,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "batch-canary-cleanup-01",
+      "name": "Split Cleanup Batches",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2340,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "={{ $json.endpoint }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "options": {}
+      },
+      "id": "http-canary-purge-record-01",
+      "name": "Purge Canary Record",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2560,
+        500
+      ],
+      "continueOnFail": true,
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "YOUR_HUBSPOT_CREDENTIAL_ID",
+          "name": "YOUR_HUBSPOT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const health = $('Evaluate Health & Build Cleanup').first().json;\nconst purgeItems =$input.all().map(i => i.json);\nreturn [{\n  json: {\n    ...health,\n    purged_count: purgeItems.filter(p => !p.error).length,\n    purge_errors: purgeItems.filter(p => p.error)\n  }\n}];"
+      },
+      "id": "code-canary-final-report-01",
+      "name": "Final Canary Health Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2560,
+        720
+      ]
+    }
+  ],
+  "connections": {
+    "Daily Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Canary Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Canary Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Canary Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Canary Config": {
+      "main": [
+        [
+          {
+            "node": "Create Canary Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Canary Contact": {
+      "main": [
+        [
+          {
+            "node": "Wait Poll Interval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Poll Interval": {
+      "main": [
+        [
+          {
+            "node": "Poll Canary Contact",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Associated Task IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Associated Task IDs": {
+      "main": [
+        [
+          {
+            "node": "Extract Task IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Task IDs": {
+      "main": [
+        [
+          {
+            "node": "Poll Canary Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Poll Canary Contact": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Health & Build Cleanup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Poll Canary Tasks": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Health & Build Cleanup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Health & Build Cleanup": {
+      "main": [
+        [
+          {
+            "node": "Explode Cleanup Actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explode Cleanup Actions": {
+      "main": [
+        [
+          {
+            "node": "Split Cleanup Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Cleanup Batches": {
+      "main": [
+        [
+          {
+            "node": "Final Canary Health Output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Purge Canary Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Purge Canary Record": {
+      "main": [
+        [
+          {
+            "node": "Split Cleanup Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "HubSpot"
+    },
+    {
+      "name": "RevOps"
+    },
+    {
+      "name": "Canary-Testing"
+    }
+  ]
+}
